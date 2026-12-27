@@ -1,4 +1,4 @@
-const CACHE_NAME = 'jardin-mahjong-ios-v1';
+const CACHE_NAME = 'jardin-mahjong-ios-v2';
 const ASSETS = [
   './',
   './index.html',
@@ -28,9 +28,19 @@ self.addEventListener('activate', event => {
   );
 });
 
+// Network-first with automatic cache refresh and full offline fallback so iPhone/iPad
+// gets updates immediately when online while staying 100% playable offline.
 self.addEventListener('fetch', event => {
   if (event.request.method !== 'GET') return;
   event.respondWith(
-    caches.match(event.request).then(cached => cached || fetch(event.request))
+    fetch(event.request)
+      .then(response => {
+        if (response && response.ok) {
+          const copy = response.clone();
+          caches.open(CACHE_NAME).then(cache => cache.put(event.request, copy)).catch(() => {});
+        }
+        return response;
+      })
+      .catch(() => caches.match(event.request))
   );
 });

@@ -84,9 +84,14 @@ let fadeStarted = 0;
 
 function resizeCanvas() {
   const rect = canvas.parentElement.getBoundingClientRect();
-  cssW = Math.max(100, rect.width);
-  cssH = Math.max(100, rect.height);
-  dpr = Math.min(window.devicePixelRatio || 1, 3);
+  if (rect.width < 10 || rect.height < 10) return;
+  const nextW = rect.width;
+  const nextH = rect.height;
+  const nextDpr = Math.min(window.devicePixelRatio || 1, 3);
+  if (Math.abs(nextW - cssW) < 0.5 && Math.abs(nextH - cssH) < 0.5 && nextDpr === dpr) return;
+  cssW = nextW;
+  cssH = nextH;
+  dpr = nextDpr;
   canvas.width = Math.round(cssW * dpr);
   canvas.height = Math.round(cssH * dpr);
   clampPan();
@@ -347,99 +352,207 @@ function drawBoard() {
   }
 }
 
-// --- Multi-touch iPhone/iPad + desktop gestures ---
-const activePointers = new Map();
+// --- Multi-touch iPhone/iPad (native Touch Events) + Desktop Mouse gestures ---
+// Using e.touches directly on iOS Safari avoids PointerEvent/setPointerCapture phantom-pointer bugs.
+let touchGestureMode = 'none'; // 'none' | 'tap_or_pan' | 'pinch'
+let touchStartX = 0;
+let touchStartY = 0;
+let touchLastX = 0;
+let touchLastY = 0;
+let touchMoved = false;
 let lastPinchDist = 0;
-let lastTapTime = 0;
-let dragMoved = false;
-let downX = 0;
-let downY = 0;
+let lastEmptyTapTime = 0;
+let lastEmptyTapX = 0;
+let lastEmptyTapY = 0;
+let ignoreMouseUntil = 0;
 
-function localPos(e) {
+function clientToCanvas(clientX, clientY) {
   const rect = canvas.getBoundingClientRect();
-  return { x: e.clientX - rect.left, y: e.clientY - rect.top };
+  if (rect.width <= 0 || rect.height <= 0) return { x: 0, y: 0 };
+  return {
+    x: ((clientX - rect.left) / rect.width) * cssW,
+    y: ((clientY - rect.top) / rect.height) * cssH
+  };
+}
+
+function hitTestTile(sx, sy) {
+  const x = (sx - cssW / 2 - panX) / zoom + cssW / 2;
+  const y = (sy - cssH / 2 - panY) / zoom + cssH / 2;
+
+  // 1. Exact top-most visual hit (includes subtle bottom bevel so taps near tile bottom feel natural)
+  const bevelPad = unit * 0.06;
+  for (let j = drawOrder.length - 1; j >= 0; j--) {
+    const i = drawOrder[j];
+    const r = bounds[i];
+    if (!game.tiles[i].removed && r &&
+        x >= r.x && x <= r.x + r.w &&
+        y >= r.y && y <= r.y + r.h + bevelPad) {
+      return i;
+    }
+  }
+
+  // 2. Small fingertip forgiveness radius for compact iPhone layouts (prefers free tiles)
+  const pad = Math.min(unit * 0.14, 7);
+  let fallback = -1;
+  for (let j = drawOrder.length - 1; j >= 0; j--) {
+    const i = drawOrder[j];
+    const r = bounds[i];
+    if (!game.tiles[i].removed && r &&
+        x >= r.x - pad && x <= r.x + r.w + pad &&
+        y >= r.y - pad && y <= r.y + r.h + bevelPad + pad) {
+      if (game.free(i)) return i;
+      if (fallback < 0) fallback = i;
+    }
+  }
+  return fallback;
 }
 
 function handleTapAt(sx, sy) {
   sound.unlock();
-  const x = (sx - cssW / 2 - panX) / zoom + cssW / 2;
-  const y = (sy - cssH / 2 - panY) / zoom + cssH / 2;
-  for (let j = drawOrder.length - 1; j >= 0; j--) {
-    const i = drawOrder[j];
-    const r = bounds[i];
-    if (!game.tiles[i].removed && r && x >= r.x && x <= r.x + r.w && y >= r.y && y <= r.y + r.h) {
-      tapTile(i);
-      return;
-    }
+  const hit = hitTestTile(sx, sy);
+  if (hit >= 0) {
+    lastEmptyTapTime = 0;
+    tapTile(hit);
+    return;
+  }
+  // Double-tap on empty felt resets zoom (never swallows rapid taps on two Mahjong tiles!)
+  const now = performance.now();
+  if (zoom > 1.02 && now - lastEmptyTapTime < 350 && Math.hypot(sx - lastEmptyTapX, sy - lastEmptyTapY) < 36) {
+    lastEmptyTapTime = 0;
+    resetZoom();
+  } else {
+    lastEmptyTapTime = now;
+    lastEmptyTapX = sx;
+    lastEmptyTapY = sy;
   }
 }
 
-canvas.addEventListener('pointerdown', e => {
+canvas.addEventListener('touchstart', e => {
+  e.preventDefault();
+  ignoreMouseUntil = performance.now() + 800;
   sound.unlock();
-  canvas.setPointerCapture(e.pointerId);
-  const pos = localPos(e);
-  activePointers.set(e.pointerId, pos);
-  if (activePointers.size === 1) {
-    downX = pos.x;
-    downY = pos.y;
-    dragMoved = false;
-  } else if (activePointers.size === 2) {
-    dragMoved = true;
-    const [a, b] = [...activePointers.values()];
+
+  if (e.touches.length === 1) {
+    const p = clientToCanvas(e.touches[0].clientX, e.touches[0].clientY);
+    touchGestureMode = 'tap_or_pan';
+    touchStartX = p.x;
+    touchStartY = p.y;
+    touchLastX = p.x;
+    touchLastY = p.y;
+    touchMoved = false;
+  } else if (e.touches.length >= 2) {
+    touchGestureMode = 'pinch';
+    touchMoved = true;
+    const a = clientToCanvas(e.touches[0].clientX, e.touches[0].clientY);
+    const b = clientToCanvas(e.touches[1].clientX, e.touches[1].clientY);
     lastPinchDist = Math.hypot(b.x - a.x, b.y - a.y);
   }
-});
+}, { passive: false });
 
-canvas.addEventListener('pointermove', e => {
-  if (!activePointers.has(e.pointerId)) return;
-  const prev = activePointers.get(e.pointerId);
-  const pos = localPos(e);
-  activePointers.set(e.pointerId, pos);
-
-  if (activePointers.size === 2) {
-    const [a, b] = [...activePointers.values()];
+canvas.addEventListener('touchmove', e => {
+  e.preventDefault();
+  if (e.touches.length >= 2) {
+    touchGestureMode = 'pinch';
+    touchMoved = true;
+    const a = clientToCanvas(e.touches[0].clientX, e.touches[0].clientY);
+    const b = clientToCanvas(e.touches[1].clientX, e.touches[1].clientY);
     const dist = Math.hypot(b.x - a.x, b.y - a.y);
     if (lastPinchDist > 4) {
-      const fx = (a.x + b.x) / 2;
-      const fy = (a.y + b.y) / 2;
-      zoomBy(dist / lastPinchDist, fx, fy);
+      zoomBy(dist / lastPinchDist, (a.x + b.x) / 2, (a.y + b.y) / 2);
     }
     lastPinchDist = dist;
-  } else if (activePointers.size === 1) {
-    if (Math.hypot(pos.x - downX, pos.y - downY) > 8) dragMoved = true;
-    if (dragMoved && zoom > 1) {
-      panX += pos.x - prev.x;
-      panY += pos.y - prev.y;
+  } else if (e.touches.length === 1 && touchGestureMode === 'tap_or_pan') {
+    const p = clientToCanvas(e.touches[0].clientX, e.touches[0].clientY);
+    // When not zoomed (zoom == 1), panning does nothing — allow natural finger wiggle without cancelling taps!
+    const threshold = zoom > 1.02 ? 12 : 28;
+    if (Math.hypot(p.x - touchStartX, p.y - touchStartY) > threshold) {
+      touchMoved = true;
+    }
+    if (touchMoved && zoom > 1.02) {
+      panX += p.x - touchLastX;
+      panY += p.y - touchLastY;
       clampPan();
       drawBoard();
     }
+    touchLastX = p.x;
+    touchLastY = p.y;
+  }
+}, { passive: false });
+
+canvas.addEventListener('touchend', e => {
+  e.preventDefault();
+  ignoreMouseUntil = performance.now() + 800;
+
+  if (e.touches.length === 0) {
+    if (touchGestureMode === 'tap_or_pan' && !touchMoved && e.changedTouches.length > 0) {
+      const p = clientToCanvas(e.changedTouches[0].clientX, e.changedTouches[0].clientY);
+      handleTapAt(p.x, p.y);
+    }
+    touchGestureMode = 'none';
+    touchMoved = false;
+    lastPinchDist = 0;
+  } else if (e.touches.length === 1) {
+    // Dropped from 2-finger pinch to 1 finger: do NOT fire a tap on release
+    const p = clientToCanvas(e.touches[0].clientX, e.touches[0].clientY);
+    touchLastX = p.x;
+    touchLastY = p.y;
+    lastPinchDist = 0;
+  }
+}, { passive: false });
+
+canvas.addEventListener('touchcancel', () => {
+  touchGestureMode = 'none';
+  touchMoved = false;
+  lastPinchDist = 0;
+});
+
+// Desktop mouse support (ignored right after touch events to prevent double-firing)
+let mouseDown = false;
+let mouseStartX = 0;
+let mouseStartY = 0;
+let mouseLastX = 0;
+let mouseLastY = 0;
+let mouseDragged = false;
+
+canvas.addEventListener('mousedown', e => {
+  if (performance.now() < ignoreMouseUntil || e.button !== 0) return;
+  sound.unlock();
+  const p = clientToCanvas(e.clientX, e.clientY);
+  mouseDown = true;
+  mouseStartX = p.x;
+  mouseStartY = p.y;
+  mouseLastX = p.x;
+  mouseLastY = p.y;
+  mouseDragged = false;
+});
+
+window.addEventListener('mousemove', e => {
+  if (!mouseDown) return;
+  const p = clientToCanvas(e.clientX, e.clientY);
+  if (Math.hypot(p.x - mouseStartX, p.y - mouseStartY) > 8) mouseDragged = true;
+  if (mouseDragged && zoom > 1.02) {
+    panX += p.x - mouseLastX;
+    panY += p.y - mouseLastY;
+    clampPan();
+    drawBoard();
+  }
+  mouseLastX = p.x;
+  mouseLastY = p.y;
+});
+
+window.addEventListener('mouseup', e => {
+  if (!mouseDown) return;
+  mouseDown = false;
+  if (!mouseDragged) {
+    const p = clientToCanvas(e.clientX, e.clientY);
+    handleTapAt(p.x, p.y);
   }
 });
 
-function handlePointerEnd(e) {
-  if (!activePointers.has(e.pointerId)) return;
-  const pos = localPos(e);
-  activePointers.delete(e.pointerId);
-  if (activePointers.size === 0 && !dragMoved) {
-    const now = performance.now();
-    if (now - lastTapTime < 280) {
-      lastTapTime = 0;
-      resetZoom();
-    } else {
-      lastTapTime = now;
-      handleTapAt(pos.x, pos.y);
-    }
-  } else if (activePointers.size < 2) {
-    lastPinchDist = 0;
-  }
-}
-
-canvas.addEventListener('pointerup', handlePointerEnd);
-canvas.addEventListener('pointercancel', handlePointerEnd);
 canvas.addEventListener('wheel', e => {
   e.preventDefault();
-  const pos = localPos(e);
-  zoomBy(e.deltaY < 0 ? 1.15 : 0.87, pos.x, pos.y);
+  const p = clientToCanvas(e.clientX, e.clientY);
+  zoomBy(e.deltaY < 0 ? 1.15 : 0.87, p.x, p.y);
 }, { passive: false });
 
 // --- Gameplay logic ---
@@ -879,8 +992,13 @@ btnZoomReset.onclick = () => resetZoom();
 elBreakPill.onclick = () => showOptionsModal();
 
 window.addEventListener('resize', resizeCanvas);
-resizeCanvas();
+window.addEventListener('orientationchange', () => setTimeout(resizeCanvas, 150));
+if (typeof ResizeObserver !== 'undefined') {
+  new ResizeObserver(() => resizeCanvas()).observe(canvas.parentElement);
+}
 refresh(null);
+resizeCanvas();
+requestAnimationFrame(resizeCanvas);
 resumeTimer();
 
 if (!prefs.introSeen) {
