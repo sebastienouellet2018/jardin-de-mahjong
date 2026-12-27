@@ -1,0 +1,81 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+  <meta name="theme-color" content="#123d35">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="Mahjong">
+  <title>Jardin de Mahjong — Collection impériale</title>
+  <link rel="manifest" href="./manifest.webmanifest">
+  <link rel="icon" type="image/svg+xml" href="./icons/icon.svg">
+  <link rel="apple-touch-icon" sizes="180x180" href="./icons/icon-180.png">
+  <link rel="stylesheet" href="./styles.css">
+</head>
+<body>
+  <div class="app">
+    <header class="topbar">
+      <div class="brand">
+        <h1>Jardin de Mahjong</h1>
+        <div class="subtitle">COLLECTION IMPÉRIALE</div>
+      </div>
+      <div class="top-actions">
+        <button id="btn-sound" class="btn btn-icon" aria-label="Activer ou couper le son" title="Son">🔊</button>
+        <button id="btn-levels" class="btn">Niveaux</button>
+        <button id="btn-rules" class="btn btn-icon" aria-label="Règles">?</button>
+      </div>
+    </header>
+
+    <div class="info-bar">
+      <div id="level-title" class="level-title">01 / 30 · Le pavillon</div>
+      <div class="clocks">
+        <span id="break-pill" class="break-pill hidden" title="Minuteur de pause"></span>
+        <span id="clock" class="clock" aria-label="Temps de jeu">00:00</span>
+      </div>
+    </div>
+
+    <main class="body">
+      <section class="table-card">
+        <div id="stats" class="stats">96 tuiles · 0 paires libres · 0 coups</div>
+        <div id="legend" class="legend"></div>
+        <div class="board-wrap">
+          <canvas id="board" aria-label="Plateau de mahjong illustré"></canvas>
+        </div>
+        <div class="caption">PINCEZ POUR ZOOMER · GLISSEZ POUR EXPLORER · DOUBLE TOUCHER POUR RÉINITIALISER</div>
+      </section>
+
+      <aside class="tools">
+        <div class="side-emblem">
+          <div class="emblem-char">麻雀</div>
+          <div class="emblem-note">Observez. Anticipez.<br>Libérez les étages.</div>
+        </div>
+        <div class="tool-buttons">
+          <button id="btn-hint" class="btn btn-gold">Indice · 3</button>
+          <button id="btn-undo" class="btn">Annuler</button>
+          <button id="btn-shuffle" class="btn">Mélanger · 2</button>
+          <button id="btn-options" class="btn">Options</button>
+        </div>
+        <div class="zoom-row">
+          <button id="btn-zoom-out" class="btn btn-sm" aria-label="Dézoomer">−</button>
+          <button id="btn-zoom-reset" class="zoom-label" title="Réinitialiser le zoom">100 %</button>
+          <button id="btn-zoom-in" class="btn btn-sm" aria-label="Zoomer">+</button>
+        </div>
+      </aside>
+    </main>
+
+    <footer id="message" class="message">Choisissez vos paires avec soin : chaque retrait ouvre un autre chemin.</footer>
+  </div>
+
+  <!-- Modal overlay -->
+  <div id="modal-backdrop" class="modal-backdrop hidden" role="dialog" aria-modal="true">
+    <div class="modal-card">
+      <h2 id="modal-title" class="modal-title"></h2>
+      <div id="modal-body" class="modal-body"></div>
+      <div id="modal-actions" class="modal-actions"></div>
+    </div>
+  </div>
+
+  <script type="module" src="./app.js"></script>
+</body>
+</html>
