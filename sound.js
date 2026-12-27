@@ -1,20 +1,97 @@
-// Procedural Web Audio API sound synthesizer tailored for iOS Safari & iPadOS.
-// Unlocks cleanly on the first touch gesture and synthesizes authentic ivory/jade Mahjong SFX.
+// Procedural Web Audio API sound synthesizer hardened for iOS Safari & iPadOS PWAs.
+// Handles iOS-specific 'interrupted' AudioContext state when switching apps and returning.
 
 export class SoundEngine {
   constructor() {
     this.ctx = null;
     this.enabled = true;
+    this._needsRecovery = false;
+
+    if (typeof window !== 'undefined') {
+      const recover = () => this.unlock();
+      window.addEventListener('touchstart', recover, { capture: true, passive: true });
+      window.addEventListener('mousedown', recover, { capture: true, passive: true });
+      window.addEventListener('pageshow', () => {
+        this._needsRecovery = true;
+        this.unlock();
+      });
+      window.addEventListener('focus', () => {
+        if (this.ctx && this.ctx.state !== 'running') {
+          this.unlock();
+        }
+      });
+    }
+  }
+
+  onVisibilityChange(hidden) {
+    if (hidden) {
+      this._needsRecovery = true;
+      if (this.ctx && this.ctx.state === 'running') {
+        this.ctx.suspend().catch(() => {});
+      }
+    } else {
+      this._needsRecovery = true;
+      this.unlock();
+    }
+  }
+
+  _createContext() {
+    const AC = window.AudioContext || window.webkitAudioContext;
+    if (!AC) return null;
+    const ctx = new AC();
+    ctx.onstatechange = () => {
+      if (ctx.state === 'interrupted') {
+        this._needsRecovery = true;
+      }
+    };
+    return ctx;
+  }
+
+  _primeIosOutput(ctx) {
+    try {
+      const buf = ctx.createBuffer(1, 1, 22050);
+      const src = ctx.createBufferSource();
+      src.buffer = buf;
+      src.connect(ctx.destination);
+      src.start(0);
+    } catch {
+      // Ignore if context is not yet ready
+    }
   }
 
   unlock() {
     if (!this.enabled) return;
-    if (!this.ctx) {
-      const AC = window.AudioContext || window.webkitAudioContext;
-      if (AC) this.ctx = new AC();
+
+    // On iOS Safari, an AudioContext returning from another app can get stuck in 'interrupted'
+    // or 'closed' state. Recreating it inside a user gesture reliably restores sound.
+    if (this.ctx && (this.ctx.state === 'closed' || (this._needsRecovery && this.ctx.state === 'interrupted'))) {
+      const old = this.ctx;
+      this.ctx = null;
+      old.close().catch(() => {});
     }
-    if (this.ctx && this.ctx.state === 'suspended') {
-      this.ctx.resume().catch(() => {});
+
+    if (!this.ctx) {
+      this.ctx = this._createContext();
+    }
+    if (!this.ctx) return;
+
+    if (this.ctx.state !== 'running') {
+      const ctx = this.ctx;
+      ctx.resume().then(() => {
+        if (this.ctx === ctx && ctx.state === 'running') {
+          this._needsRecovery = false;
+          this._primeIosOutput(ctx);
+        }
+      }).catch(() => {
+        // Fallback: replace wedged AudioContext on next gesture
+        if (this.ctx === ctx) {
+          this.ctx = null;
+          ctx.close().catch(() => {});
+        }
+      });
+    } else if (this._needsRecovery) {
+      this._needsRecovery = false;
+      this._primeIosOutput(this.ctx);
     }
   }
 
@@ -23,6 +100,34 @@ export class SoundEngine {
     this.unlock();
     const ctx = this.ctx;
     if (!ctx) return;
+
+    if (ctx.state === 'running') {
+      this._schedule(ctx, name);
+      return;
+    }
+
+    // Wait for iOS resume() promise so the first tap after returning from another app is heard
+    ctx.resume().then(() => {
+      if (this.enabled && this.ctx === ctx && ctx.state === 'running') {
+        this._needsRecovery = false;
+        this._schedule(ctx, name);
+      }
+    }).catch(() => {
+      // Last-resort rebuild if iOS wedged the old context after backgrounding
+      if (this.ctx === ctx) {
+        const fresh = this._createContext();
+        this.ctx = fresh;
+        ctx.close().catch(() => {});
+        if (fresh) {
+          fresh.resume().then(() => {
+            if (this.enabled && fresh.state === 'running') this._schedule(fresh, name);
+          }).catch(() => {});
+        }
+      }
+    });
+  }
+
+  _schedule(ctx, name) {
     const now = ctx.currentTime;
 
     switch (name) {

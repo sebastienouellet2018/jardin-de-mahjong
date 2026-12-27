@@ -680,6 +680,7 @@ setInterval(() => {
 }, 1000);
 
 document.addEventListener('visibilitychange', () => {
+  sound.onVisibilityChange(document.hidden);
   if (document.hidden) {
     freezeTimer();
     saveAll();

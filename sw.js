@@ -1,4 +1,4 @@
-const CACHE_NAME = 'jardin-mahjong-ios-v2';
+const CACHE_NAME = 'jardin-mahjong-ios-v3';
 const ASSETS = [
   './',
   './index.html',
